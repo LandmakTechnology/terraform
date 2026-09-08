@@ -2,84 +2,167 @@
 
 ## What You Learn
 - Use workspaces to manage multiple environments with one config
-- `terraform.workspace` variable gives the current workspace name
-- Each workspace has its own state file
+- `terraform.workspace` gives the current workspace name as a string
+- Each workspace has its own isolated state file in S3
+
+---
+
+## Project Structure
+
+```
+12-Terraform Workspaces/
+├── provider.tf     ← Terraform settings, S3 backend, and provider
+├── variable.tf     ← Input variables
+└── main.tf         ← Resources using terraform.workspace
+```
+
+---
+
+## How Workspace State is Stored in S3
+
+When using an S3 backend, each workspace gets its own state path automatically:
+
+```
+s3://landmark-terraform-state/12-workspaces/terraform.tfstate          ← default workspace
+s3://landmark-terraform-state/12-workspaces/env:/dev/terraform.tfstate  ← dev workspace
+s3://landmark-terraform-state/12-workspaces/env:/prod/terraform.tfstate ← prod workspace
+```
+
+No extra configuration needed — Terraform handles this automatically.
+
+---
 
 ## Files
-- `provider.tf` — AWS provider
-- `variable.tf` — Input variables
-- `main.tf` — Resources using `terraform.workspace`
 
-## How Workspaces Work
-
-```
-default workspace (state: terraform.tfstate)
-dev workspace     (state: terraform.tfstate.d/dev/terraform.tfstate)
-prod workspace    (state: terraform.tfstate.d/prod/terraform.tfstate)
-```
-
-## Steps
-
-### 1. `main.tf` — Use workspace name in resources:
+### `provider.tf`
 
 ```hcl
-resource "aws_instance" "prod-instance" {
-  ami           = var.ami_id
-  instance_type = var.instance_type
-  tags = {
-    Name = format("%s_%s", var.instance_name, terraform.workspace)
+terraform {
+  required_version = ">= 1.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+
+  backend "s3" {
+    bucket         = "landmark-terraform-state"
+    key            = "12-workspaces/terraform.tfstate"
+    region         = "us-east-1"
+    dynamodb_table = "terraform-lock"
+    encrypt        = true
+    profile        = "default"
   }
 }
 
-resource "aws_s3_bucket" "bucket" {
-  bucket = "hilltop-resources-${terraform.workspace}"
+provider "aws" {
+  region  = "us-east-1"
+  profile = "default"
+}
+```
+
+### `variable.tf`
+
+```hcl
+variable "ami_id" {
+  description = "AMI ID for the EC2 instance"
+  type        = string
+  default     = "ami-0c02fb55956c7d316"
+}
+
+variable "instance_type" {
+  description = "EC2 instance type"
+  type        = string
+  default     = "t2.micro"
+}
+
+variable "instance_name" {
+  description = "Base name for the EC2 instance"
+  type        = string
+  default     = "workspace-server"
+}
+
+variable "bucket_name" {
+  description = "Base name for the S3 bucket"
+  type        = string
+  default     = "landmark-resources"
+}
+```
+
+### `main.tf`
+
+```hcl
+# terraform.workspace returns the current workspace name: "default", "dev", "prod"
+
+resource "aws_instance" "server" {
+  ami           = var.ami_id
+  instance_type = var.instance_type
+
   tags = {
-    Name = format("%s-%s", var.bucket_name, terraform.workspace)
+    Name = "${var.instance_name}-${terraform.workspace}"
+    Env  = terraform.workspace
+  }
+}
+
+resource "aws_s3_bucket" "storage" {
+  bucket = "${var.bucket_name}-${terraform.workspace}"
+
+  tags = {
+    Name = "${var.bucket_name}-${terraform.workspace}"
+    Env  = terraform.workspace
   }
 }
 ```
 
-### 2. Create and switch workspaces:
+---
+
+## Run
 
 ```bash
 terraform init
 
-# List workspaces
+# See existing workspaces (* marks the active one)
 terraform workspace list
 
 # Create workspaces
 terraform workspace new dev
 terraform workspace new prod
 
-# Switch to dev and deploy
+# Deploy to dev
 terraform workspace select dev
 terraform apply
+# Creates: workspace-server-dev, landmark-resources-dev
 
-# Switch to prod and deploy
+# Deploy to prod
 terraform workspace select prod
 terraform apply
+# Creates: workspace-server-prod, landmark-resources-prod
 
-# Check current workspace
+# Check which workspace you are in
 terraform workspace show
-```
 
-### 3. Destroy a specific workspace:
-
-```bash
+# Destroy a specific workspace
 terraform workspace select dev
 terraform destroy
 terraform workspace select default
 terraform workspace delete dev
 ```
 
+---
+
 ## Workspace vs tfvars
 
-| Approach | State Separation | When to Use |
-|----------|:----------------:|-------------|
-| Workspaces | ✅ Auto | Simple projects, same backend |
-| tfvars + separate backends | ✅ Manual | Production, different AWS accounts |
+| Approach | State Separation | Config Separation | Best For |
+|----------|:----------------:|:-----------------:|----------|
+| Workspaces | ✅ per workspace | ❌ same code | Simple projects, same account |
+| tfvars + separate backends | ✅ per backend | ✅ per file | Production, different AWS accounts |
+
+---
 
 ## Notes
-- `default` workspace always exists and can't be deleted
-- `terraform.workspace` returns the workspace name as a string
-- Each workspace has completely isolated state
+
+- The `default` workspace always exists and cannot be deleted
+- `terraform.workspace` returns the workspace name as a plain string
+- Each workspace has completely isolated state — destroying one does not affect others
+- Workspace names appear in S3 state paths automatically when using the S3 backend

@@ -1,55 +1,92 @@
 # 4 - Variables with Default Values
 
 ## What You Learn
-- Declare variables with the `variable` block
-- Use default values so you don't have to pass them every time
+- Declare variables using the `variable` block
+- Set default values so variables are optional at runtime
 - Reference variables with `var.<name>`
+- Override defaults from the command line
+
+---
+
+## Project Structure
+
+```
+4-Variables with Default Values/
+├── provider.tf     ← Terraform settings, backend, and provider
+├── variables.tf    ← Variable declarations with defaults
+└── main.tf         ← EC2 resource using variables
+```
+
+---
 
 ## Files
-- `provider.tf` — AWS provider
-- `variables.tf` — Variable declarations with defaults
-- `ec2.tf` — Resource referencing variables
 
-## Steps
-
-### 1. `variables.tf` — Declare variables:
+### `provider.tf`
 
 ```hcl
-variable "ami_id" {
-  default = "ami-0c02fb55956c7d316"
-}
+terraform {
+  required_version = ">= 1.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
 
-variable "instance_type" {
-  default = "t2.micro"
-}
-
-variable "ec2_name_tag" {
-  default = "my-terraform-instance"
-}
-```
-
-### 2. `ec2.tf` — Use the variables:
-
-```hcl
-resource "aws_instance" "instance" {
-  ami           = var.ami_id
-  instance_type = var.instance_type
-  tags = {
-    Name = var.ec2_name_tag
+  backend "s3" {
+    bucket         = "landmark-terraform-state"
+    key            = "4-variables-defaults/terraform.tfstate"
+    region         = "us-east-1"
+    dynamodb_table = "terraform-lock"
+    encrypt        = true
+    profile        = "default"
   }
 }
-```
 
-### 3. `provider.tf`:
-
-```hcl
 provider "aws" {
   region  = "us-east-1"
   profile = "default"
 }
 ```
 
-### 4. Run:
+### `variables.tf`
+
+```hcl
+variable "ami_id" {
+  description = "AMI ID for the EC2 instance (Amazon Linux 2, us-east-1)"
+  type        = string
+  default     = "ami-0c02fb55956c7d316"
+}
+
+variable "instance_type" {
+  description = "EC2 instance type"
+  type        = string
+  default     = "t2.micro"
+}
+
+variable "instance_name" {
+  description = "Name tag for the EC2 instance"
+  type        = string
+  default     = "my-terraform-instance"
+}
+```
+
+### `main.tf`
+
+```hcl
+resource "aws_instance" "server" {
+  ami           = var.ami_id
+  instance_type = var.instance_type
+
+  tags = {
+    Name = var.instance_name
+  }
+}
+```
+
+---
+
+## Run
 
 ```bash
 terraform init
@@ -58,13 +95,31 @@ terraform apply
 terraform destroy
 ```
 
-### Override defaults at runtime:
+### Override defaults at runtime
 
 ```bash
-terraform apply -var="instance_type=t3.medium" -var="ec2_name_tag=prod-server"
+# Override one variable
+terraform apply -var="instance_type=t3.medium"
+
+# Override multiple variables
+terraform apply -var="instance_type=t3.medium" -var="instance_name=prod-server"
 ```
 
+---
+
+## Variable Definition Priority (highest to lowest)
+
+1. `-var` flag on the command line
+2. `-var-file` flag
+3. `terraform.tfvars` file (auto-loaded)
+4. `*.auto.tfvars` files (auto-loaded)
+5. `default` value in the variable block
+6. Interactive prompt (if no default and no value provided)
+
+---
+
 ## Why Use Variables
-- Reusable configurations
-- Change values without editing resource blocks
-- Different values per environment (dev, staging, prod)
+
+- Reuse the same config with different values
+- Change instance type or name without editing resource blocks
+- Pass different values per environment (dev, staging, prod)
